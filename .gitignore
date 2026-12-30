@@ -1,0 +1,7 @@
+build/
+zig-global/
+zig-local/
+*.o
+*.dll
+*.exe
+__pycache__/

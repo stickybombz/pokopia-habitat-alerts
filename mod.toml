@@ -1,0 +1,38 @@
+# Habitat Alerts: tells you when a habitat you built produces a Pokemon you have not befriended yet.
+id = "habitat_alerts"
+name = "Habitat Alerts"
+version = "1.0.0"
+authors = ["Sticky"]
+description = "When a habitat you built produces a Pokemon you have not befriended yet, shows an alert with the Pokemon and the area where it appeared. Reads the save in memory only; never changes the game."
+license = "MIT"
+loader = ">=0.10.0 <1.0.0"
+game = ["3.0.0"]
+affects = "visual"
+scope = "client"
+tags = ["hud", "progress"]
+
+[[settings]]
+key = "enabled"
+type = "bool"
+default = true
+label = "Alert when a built habitat produces an unfriended Pokemon"
+
+[[settings]]
+key = "seconds"
+type = "number"
+min = 2
+max = 30
+step = 1
+default = 8
+label = "How many seconds the alert stays on screen"
+
+[[settings]]
+key = "show_habitat"
+type = "bool"
+default = true
+label = "Include the habitat name in the alert (e.g. tall grass)"
+
+[[settings]]
+key = "test"
+type = "action"
+label = "Show a test alert"
