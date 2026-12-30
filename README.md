@@ -54,6 +54,8 @@ Settings are in Recompia's launcher **Mods** page and in the game's **Settings >
 
 ## What's new
 
+**1.1.4** — the panel text fits now. The subtitle is drawn as two shorter lines inside the panel instead of one long line running off the right edge, and every line drawn on the panel (subtitle, footer, header, row columns) is cut with `...` if it would ever exceed its column or column edge, so long habitat names no longer run into the `[clear]` button either.
+
 **1.1.3** — the test alert now shows on the panel too. The test row (Bulbasaur, in your current area, habitat tall grass) is marked as kept: it stays on the list until you clear it by hand (X / Delete / Backspace or its `[clear]` button), even when Bulbasaur is already befriended in your save, so you can open the panel right after "Show a test alert" and see yours appear on the list (clear all with Y takes it away too). Real waiting rows still clear themselves the moment their Pokemon is befriended. The panel subtitle was shortened so it fits inside the panel.
 
 **1.1.2** — the test alert works in the game's own **Settings > Mods** tab. That tab has no action buttons, so the old "Show a test alert" action rendered as a slider that did nothing; it is now a normal On/Off switch: turn **On**, the sample alert shows and Bulbasaur is added to the waiting list, and the switch turns itself back **Off** so it is ready for the next test (also works from the launcher's Mods page and without a restart).
@@ -66,7 +68,7 @@ Settings are in Recompia's launcher **Mods** page and in the game's **Settings >
 
 ## Install
 
-- **Launcher (recommended):** download `habitat_alerts-1.1.3.pkmod` from the [latest release](https://github.com/stickybombz/pokopia-habitat-alerts/releases/latest) and put it in Recompia's `mods` folder, or install it from the launcher's Mods page. Allow its code when the launcher asks, make sure it is switched on in the Mods page, then start the game or load your save.
+- **Launcher (recommended):** download `habitat_alerts-1.1.4.pkmod` from the [latest release](https://github.com/stickybombz/pokopia-habitat-alerts/releases/latest) and put it in Recompia's `mods` folder, or install it from the launcher's Mods page. Allow its code when the launcher asks, make sure it is switched on in the Mods page, then start the game or load your save.
 - **From source (this machine):** `python build.py --install` builds, runs the tests, packs the `.pkmod`, copies it into Recompia's `mods` folder, records its checksum in `mods/.modtopia/known-code.toml` and adds it to `mods/modtopia.toml`.
 
 The game log (`pkp.log` or the console window) shows:
@@ -82,7 +84,7 @@ The game log (`pkp.log` or the console window) shows:
 Python 3.11+ and Zig 0.13+ (0.17 tested); on Recompia the compiler is bundled at `tools/build/zig/zig.exe`.
 
 ```
-python build.py             # build/mod.dll, native ABI tests (tests/test_host.exe), build/habitat_alerts-1.1.3.pkmod
+python build.py             # build/mod.dll, native ABI tests (tests/test_host.exe), build/habitat_alerts-1.1.4.pkmod
 python build.py --install   # also install into Recompia
 python build.py --no-test   # skip the ABI tests
 ```

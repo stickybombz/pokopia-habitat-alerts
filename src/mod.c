@@ -37,9 +37,14 @@ enum { MAX_PENDING = 96, MAX_FRESH = 128 };
 /* Panel layout in the game's 1920x1080 space. */
 enum {
   PANEL_X = 240, PANEL_Y = 100, PANEL_W = 1440, PANEL_H = 880,
-  ROW_TOP = PANEL_Y + 120, ROW_H = 48, ROW_VISIBLE = 14,
+  ROW_TOP = PANEL_Y + 136, ROW_H = 48, ROW_VISIBLE = 14,
   COL_NAME_X = PANEL_X + 44, COL_AREA_X = PANEL_X + 404, COL_HAB_X = PANEL_X + 780,
-  CLEAR_BOX_W = 168
+  CLEAR_BOX_W = 168,
+  /* Text columns stop this far short of the next column (the [clear] box for the habitat). */
+  GUTTER = 16, INFO_W = PANEL_W - 80,
+  COL_NAME_W = COL_AREA_X - COL_NAME_X - GUTTER,
+  COL_AREA_W = COL_HAB_X - COL_AREA_X - GUTTER,
+  COL_HAB_W = (PANEL_X + PANEL_W - 150) - COL_HAB_X - GUTTER
 };
 
 typedef struct Pending {
@@ -533,6 +538,30 @@ static void close_panel(MtMod *mod) {
   }
 }
 
+/* The host has no text-measuring call, so estimate a line's pixel width from the font size
+ * (the game's font averages ~0.57 * size per character; 0.62 leaves a margin). */
+static float text_width_est(const char *s, float size) {
+  return (float)strlen(s) * size * 0.62f;
+}
+
+/* Draw one line, cut with "..." if it would run past max_w, so panel text never spills off
+ * the panel. The cut backs up over UTF-8 continuation bytes so a name is never split mid-char. */
+static void draw_text_fit(MtMod *mod, float x, float y, float size, uint32_t rgba,
+                          const char *text, float max_w) {
+  char buf[256];
+  snprintf(buf, sizeof buf, "%s", text);
+  if (text_width_est(buf, size) > max_w) {
+    size_t keep = strlen(buf);
+    while (keep > 0 && (float)(keep + 3) * size * 0.62f > max_w) {
+      keep--;
+      while (keep > 0 && ((unsigned char)buf[keep] & 0xC0) == 0x80) keep--;
+    }
+    buf[keep] = 0;
+    if (keep + 3 < sizeof buf) memcpy(buf + keep, "...", 4);
+  }
+  H->draw_text(mod, x, y, size, rgba, buf);
+}
+
 static void draw_panel(MtMod *mod) {
   if (!panel_open || !can_draw()) return;
   fix_selection();
@@ -540,13 +569,13 @@ static void draw_panel(MtMod *mod) {
   H->draw_rect(mod, PANEL_X, PANEL_Y, PANEL_W, 6, 0x38BDF8DDu);
   H->draw_rect(mod, PANEL_X, PANEL_Y + PANEL_H - 6, PANEL_W, 6, 0x38BDF899u);
 
-  char head[160], sub[256], foot[300];
+  char head[160], foot[300];
   snprintf(head, sizeof head, "Habitat Alerts  -  %d waiting to be befriended", npending);
-  H->draw_text(mod, PANEL_X + 40, PANEL_Y + 24, 42, 0xFFFFFFFFu, head);
-  snprintf(sub, sizeof sub,
-           "Each row is a Pokemon a built habitat brought, with its area and habitat. "
-           "Rows clear themselves once befriended; test rows stay until cleared.");
-  H->draw_text(mod, PANEL_X + 40, PANEL_Y + 78, 23, 0xBFD8FFD0u, sub);
+  draw_text_fit(mod, PANEL_X + 40, PANEL_Y + 24, 42, 0xFFFFFFFFu, head, INFO_W);
+  draw_text_fit(mod, PANEL_X + 40, PANEL_Y + 76, 22, 0xBFD8FFD0u,
+                "Each row is a Pokemon a built habitat brought, with its area and habitat.", INFO_W);
+  draw_text_fit(mod, PANEL_X + 40, PANEL_Y + 101, 22, 0xBFD8FFD0u,
+                "Rows clear themselves once befriended; test rows stay until cleared.", INFO_W);
 
   if (npending == 0) {
     H->draw_text(mod, PANEL_X + 60, ROW_TOP + 60, 34, 0xD7E3F5F0u, "No unfriended Pokemon are waiting.");
@@ -565,15 +594,15 @@ static void draw_panel(MtMod *mod) {
     area_text(e->area, area, sizeof area);
     habitat_text(e->hab, hab, sizeof hab);
     uint32_t fg = (i == sel) ? 0xFFFFFFFFu : 0xE6EEFFu;
-    H->draw_text(mod, (float)COL_NAME_X, ry + 6, 30, fg, e->name);
-    H->draw_text(mod, (float)COL_AREA_X, ry + 6, 30, fg, area);
-    H->draw_text(mod, (float)COL_HAB_X, ry + 6, 30, fg, hab);
+    draw_text_fit(mod, (float)COL_NAME_X, ry + 6, 30, fg, e->name, (float)COL_NAME_W);
+    draw_text_fit(mod, (float)COL_AREA_X, ry + 6, 30, fg, area, (float)COL_AREA_W);
+    draw_text_fit(mod, (float)COL_HAB_X, ry + 6, 30, fg, hab, (float)COL_HAB_W);
     H->draw_text(mod, (float)(PANEL_X + PANEL_W - 150), ry + 10, 24, 0xFFD166EEu, "[clear]");
   }
 
   snprintf(foot, sizeof foot,
            "Up/Down: select   X or click [clear]: clear row   Y: clear all   B or %s: close", panel_key(mod));
-  H->draw_text(mod, PANEL_X + 40, PANEL_Y + PANEL_H - 54, 26, 0xCBD5E8EEu, foot);
+  draw_text_fit(mod, PANEL_X + 40, PANEL_Y + PANEL_H - 54, 26, 0xCBD5E8EEu, foot, INFO_W);
 }
 
 static void handle_frame_input(MtMod *mod, uint64_t f) {

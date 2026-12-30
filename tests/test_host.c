@@ -38,6 +38,7 @@ static MtModInitFn mod_init_fn;
 
 /* fake drawing, input and data dir */
 static char drawn[300][300];
+static float drawn_x[300], drawn_size[300];
 static int ndrawn, draw_rect_calls;
 static int sim_key_down;
 static char sim_key[32];
@@ -47,7 +48,7 @@ static int block_calls;
 static char data_dir_buf[512];
 
 /* panel geometry the tests click on (mirrors mod.c) */
-enum { PANEL_X = 240, PANEL_Y = 100, PANEL_W = 1440, PANEL_H = 880, ROW_TOP = 220, ROW_H = 48 };
+enum { PANEL_X = 240, PANEL_Y = 100, PANEL_W = 1440, PANEL_H = 880, ROW_TOP = 236, ROW_H = 48 };
 
 #define CHECK(c, label) do { ++checks; if (!(c)) { fprintf(stderr, "FAIL: %s (line %d)\n", label, __LINE__); exit(1); } } while (0)
 
@@ -176,8 +177,12 @@ static int draw_rect(MtMod *mod, float x, float y, float w, float h, uint32_t rg
 }
 static int draw_text(MtMod *mod, float x, float y, float size, uint32_t rgba, const char *text) {
   CHECK(mod == mod_handle, "draw_text mod identity");
-  (void)x; (void)y; (void)size; (void)rgba;
-  if (ndrawn < (int)(sizeof drawn / sizeof drawn[0])) snprintf(drawn[ndrawn++], sizeof drawn[0], "%s", text);
+  (void)y; (void)rgba;
+  if (ndrawn < (int)(sizeof drawn / sizeof drawn[0])) {
+    drawn_x[ndrawn] = x;
+    drawn_size[ndrawn] = size;
+    snprintf(drawn[ndrawn++], sizeof drawn[0], "%s", text);
+  }
   return MT_OK;
 }
 static const char *data_dir(MtMod *mod) {
@@ -261,6 +266,14 @@ static int drawn_has(const char *part) {
     if (strstr(drawn[i], part)) return 1;
   return 0;
 }
+/* Every line drawn on the panel (with a generous 0.62 * size per character) ends inside it. */
+static int text_fits_panel(void) {
+  for (int i = 0; i < ndrawn; i++) {
+    float w = (float)strlen(drawn[i]) * drawn_size[i] * 0.62f;
+    if (drawn_x[i] < PANEL_X || drawn_x[i] + w > PANEL_X + PANEL_W - 24) return 0;
+  }
+  return 1;
+}
 static void wipe_list(const char *key) {
   tap_key(key);                             /* panel starts closed: opens it */
   CHECK(drawn_has("Habitat Alerts"), "panel opens for wiping");
@@ -303,6 +316,11 @@ static void run_panel_tests(void) {
   CHECK(strlen(last_notify) < 140, "the flood alert stays short");
   tap_key("F6");                            /* open the panel */
   CHECK(drawn_has("Habitat Alerts"), "panel opens on the hotkey");
+  CHECK(drawn_exact("Each row is a Pokemon a built habitat brought, with its area and habitat."),
+        "subtitle line 1 is the full first half");
+  CHECK(drawn_exact("Rows clear themselves once befriended; test rows stay until cleared."),
+        "subtitle line 2 is the full second half");
+  CHECK(text_fits_panel(), "every panel line stays inside the panel");
   CHECK(drawn_has("Spinarak") && drawn_has("Ariados") && drawn_has("Grubbin"), "panel lists habitat 33's Pokemon");
   CHECK(drawn_has("Paras") && drawn_has("Parasect"), "panel lists habitat 169's Pokemon");
   CHECK(drawn_has("Bulbasaur"), "panel lists habitat 3's Pokemon");
@@ -457,6 +475,23 @@ static void run_panel_tests(void) {
   CHECK(drawn_has("Bulbasaur"), "reloaded kept row is still shown though befriended");
   tap_pad(MT_PAD_B);
   data_dir_buf[0] = 0;
+
+  /* 19. A habitat with a long name is cut with "..." in its column instead of running into
+   * [clear] or off the panel. */
+  reset_world();
+  enter_area(3);
+  tick();
+  wipe_list("F6");
+  hab()[144 * 12] = 2;                      /* "pointy tree-shaded rocky tall grass" (35 chars) */
+  tick();
+  CHECK(notify_count == 1, "long-named habitat alerts");
+  tap_key("F6");
+  CHECK(drawn_exact("pointy tree-shaded rock..."), "long habitat name is cut with an ellipsis in its column");
+  CHECK(!drawn_exact("pointy tree-shaded rocky tall grass"), "long habitat name is not drawn at full width");
+  CHECK(drawn_exact("[clear]"), "the clear box is still drawn beside a long habitat name");
+  CHECK(text_fits_panel(), "long habitat name still fits the panel");
+  tap_pad(MT_PAD_Y);
+  tap_pad(MT_PAD_B);
 }
 
 static void run_all(void) {
