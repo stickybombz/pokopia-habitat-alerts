@@ -1,6 +1,7 @@
 /* Native ABI tests for Habitat Alerts: loads the built mod.dll and emulates the Modtopia host. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <direct.h>
 #include <modtopia/modtopia.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -26,11 +27,27 @@ static size_t mem_size = 0x800000;
 static uint64_t frame_now;
 static int cfg_enabled = 1, cfg_show_habitat = 1;
 static double cfg_seconds = 8;
+static char cfg_key[32] = "F6";
 static int fail_names;
 static int notify_count;
 static char last_notify[1400];
 static double last_seconds;
 static int writes;
+static MtHost host;
+static MtModInitFn mod_init_fn;
+
+/* fake drawing, input and data dir */
+static char drawn[300][300];
+static int ndrawn, draw_rect_calls;
+static int sim_key_down;
+static char sim_key[32];
+static MtPad sim_pad;
+static MtPad last_block;
+static int block_calls;
+static char data_dir_buf[512];
+
+/* panel geometry the tests click on (mirrors mod.c) */
+enum { PANEL_X = 240, PANEL_Y = 100, PANEL_W = 1440, PANEL_H = 880, ROW_TOP = 220, ROW_H = 48 };
 
 #define CHECK(c, label) do { ++checks; if (!(c)) { fprintf(stderr, "FAIL: %s (line %d)\n", label, __LINE__); exit(1); } } while (0)
 
@@ -75,6 +92,12 @@ static int call_guest(uint64_t addr, MtCall *call) {
 static int subscribe(MtMod *mod, const char *name, int priority, MtEventFn fn, void *user) {
   (void)priority;
   CHECK(mod == mod_handle, "subscribe mod identity");
+  for (unsigned i = 0; i < nevents; i++)
+    if (!strcmp(events[i].name, name)) { /* re-init after a simulated restart */
+      events[i].fn = fn;
+      events[i].user = user;
+      return MT_OK;
+    }
   CHECK(nevents < sizeof events / sizeof events[0], "event count");
   snprintf(events[nevents].name, sizeof events[nevents].name, "%s", name);
   events[nevents].fn = fn;
@@ -93,6 +116,12 @@ static double config_number(MtMod *mod, const char *key) {
   CHECK(!strcmp(key, "seconds"), "number setting is seconds");
   return cfg_seconds;
 }
+static const char *config_string(MtMod *mod, const char *key) {
+  CHECK(mod == mod_handle, "config mod identity");
+  if (!strcmp(key, "key")) return cfg_key;
+  fprintf(stderr, "unexpected key setting %s\n", key);
+  exit(1);
+}
 static int on_config_changed(MtMod *mod, MtConfigFn fn, void *user) {
   CHECK(mod == mod_handle, "config callback mod identity");
   config_cb = fn;
@@ -108,9 +137,43 @@ static int notify(MtMod *mod, const char *text, double seconds) {
 }
 static void log_line(MtMod *mod, int level, const char *line) {
   CHECK(mod == mod_handle, "log mod identity");
-  if (level >= MT_LOG_WARN) printf("DLL %s: %s\n", level == MT_LOG_ERROR ? "error" : "warn", line);
+  if (level >= MT_LOG_ERROR) printf("DLL error: %s\n", line);
 }
 static uint64_t frame(void) { return frame_now; }
+static int key_down(MtMod *mod, const char *key) {
+  CHECK(mod == mod_handle, "key_down mod identity");
+  return sim_key_down && !strcmp(key, sim_key);
+}
+static int pad_read(MtMod *mod, int p, MtPad *out) {
+  CHECK(mod == mod_handle, "pad_read mod identity");
+  if (p != 0) return MT_ERR;
+  *out = sim_pad;
+  return MT_OK;
+}
+static int pad_block(MtMod *mod, int p, const MtPad *mask) {
+  CHECK(mod == mod_handle, "pad_block mod identity");
+  if (p != 0) return MT_ERR;
+  ++block_calls;
+  memset(&last_block, 0, sizeof last_block);
+  if (mask) last_block = *mask;
+  return MT_OK;
+}
+static int draw_rect(MtMod *mod, float x, float y, float w, float h, uint32_t rgba) {
+  CHECK(mod == mod_handle, "draw_rect mod identity");
+  (void)x; (void)y; (void)w; (void)h; (void)rgba;
+  ++draw_rect_calls;
+  return MT_OK;
+}
+static int draw_text(MtMod *mod, float x, float y, float size, uint32_t rgba, const char *text) {
+  CHECK(mod == mod_handle, "draw_text mod identity");
+  (void)x; (void)y; (void)size; (void)rgba;
+  if (ndrawn < (int)(sizeof drawn / sizeof drawn[0])) snprintf(drawn[ndrawn++], sizeof drawn[0], "%s", text);
+  return MT_OK;
+}
+static const char *data_dir(MtMod *mod) {
+  CHECK(mod == mod_handle, "data_dir mod identity");
+  return data_dir_buf[0] ? data_dir_buf : NULL;
+}
 
 static int emit(const char *name, const void *data, uint32_t size) {
   int found = 0;
@@ -123,7 +186,23 @@ static int emit(const char *name, const void *data, uint32_t size) {
   CHECK(found, "event subscribed");
   return found;
 }
-static void tick(void) { frame_now += 60; emit("FrameStart", NULL, 0); }
+static int emit_pointer(float x, float y, uint32_t button, uint32_t down) {
+  MtPointerData p = {0};
+  p.x = x; p.y = y; p.button = button; p.down = down;
+  for (unsigned i = 0; i < nevents; i++) if (!strcmp(events[i].name, "PointerClick")) {
+    MtEvent ev = {0};
+    ev.name = "PointerClick"; ev.data = &p; ev.size = sizeof p; ev.frame = frame_now; ev.cancellable = 1;
+    return events[i].fn(mod_handle, &ev, events[i].user);
+  }
+  CHECK(0, "PointerClick subscribed");
+  return 0;
+}
+static void tick(void) {
+  frame_now += 60;
+  ndrawn = 0;
+  draw_rect_calls = 0;
+  emit("FrameStart", NULL, 0);
+}
 static void enter_area(int area) { MtAreaData a = {0}; a.area = area; a.previous = 0; emit("AreaEntered", &a, sizeof a); }
 static void save_loaded(void) { MtSaveData s = {0}; emit("SaveLoaded", &s, sizeof s); }
 
@@ -133,14 +212,212 @@ static void reset_world(void) {
   memset(mem, 0, mem_size);
   put(save_global, &save_ptr, 8);
   put(gm_global, &gm_ptr, 8);
-  writes = 0;
   frame_now = 0;
   notify_count = 0;
   last_notify[0] = 0;
   cfg_enabled = 1; cfg_show_habitat = 1; cfg_seconds = 8; fail_names = 0;
+  snprintf(cfg_key, sizeof cfg_key, "F6");
+  sim_key_down = 0;
+  sim_key[0] = 0;
+  memset(&sim_pad, 0, sizeof sim_pad);
+  memset(&last_block, 0, sizeof last_block);
+  block_calls = 0;
   writes = 0;
 }
 static void befriended(int slot) { dex()[slot] = 3; }
+
+/* ---- panel helpers ---- */
+static void tap_key(const char *name) {
+  sim_key_down = 1;
+  snprintf(sim_key, sizeof sim_key, "%s", name);
+  tick();
+  sim_key_down = 0;
+  tick();
+}
+static void tap_pad(uint32_t buttons) {
+  sim_pad.buttons = buttons;
+  tick();
+  sim_pad.buttons = 0;
+  tick();
+}
+static int drawn_exact(const char *text) {
+  for (int i = 0; i < ndrawn; i++)
+    if (!strcmp(drawn[i], text)) return 1;
+  return 0;
+}
+static int drawn_has(const char *part) {
+  for (int i = 0; i < ndrawn; i++)
+    if (strstr(drawn[i], part)) return 1;
+  return 0;
+}
+static void wipe_list(const char *key) {
+  tap_key(key);                             /* panel starts closed: opens it */
+  CHECK(drawn_has("Habitat Alerts"), "panel opens for wiping");
+  tap_pad(MT_PAD_Y);
+  tap_pad(MT_PAD_B);
+}
+static void reinit(void) {
+  CHECK(mod_init_fn(&host, mod_handle) == MT_OK, "DLL re-initializes");
+}
+
+/* 13. Flood -> short alert + full panel; 14. navigation/clearing; 15. befriended auto-clear;
+ * 16. dedupe + pointer; 17. custom key / L+R; 18. persistence across a restart. */
+static void run_panel_tests(void) {
+  /* ---- 13. Many habitats at once (area load): one short alert, every row on the panel ---- */
+  reset_world();
+  enter_area(1);                            /* Withered Wasteland */
+  tick();
+  wipe_list("F6");                          /* start from an empty list */
+  int built_hab[3] = {169, 33, 3};
+  uint16_t seen[64];
+  int nseen = 0;
+  for (int k = 0; k < 3; k++) {
+    int h = built_hab[k];
+    hab()[h * 12] = 2;
+    unsigned first = HAB_SPECIES_FIRST[h], cnt = HAB_SPECIES_COUNT[h];
+    for (unsigned i = 0; i < cnt; i++) {
+      uint16_t slot = HAB_SPECIES_SLOTS[first + i];
+      int dup = 0;
+      for (int s = 0; s < nseen; s++) if (seen[s] == slot) dup = 1;
+      if (!dup) seen[nseen++] = slot;
+    }
+  }
+  CHECK(nseen <= 14, "fixture: the flood fits on the visible panel rows");
+  tick();
+  char want[200];
+  snprintf(want, sizeof want, "%d Pokemon appeared in Withered Wasteland", nseen);
+  CHECK(notify_count == 1, "a flood of habitats alerts once");
+  CHECK(strstr(last_notify, want) != NULL, "names the count and the area");
+  CHECK(strstr(last_notify, "press F6") != NULL, "points at the panel key");
+  CHECK(strlen(last_notify) < 140, "the flood alert stays short");
+  tap_key("F6");                            /* open the panel */
+  CHECK(drawn_has("Habitat Alerts"), "panel opens on the hotkey");
+  CHECK(drawn_has("Spinarak") && drawn_has("Ariados") && drawn_has("Grubbin"), "panel lists habitat 33's Pokemon");
+  CHECK(drawn_has("Paras") && drawn_has("Parasect"), "panel lists habitat 169's Pokemon");
+  CHECK(drawn_has("Bulbasaur"), "panel lists habitat 3's Pokemon");
+  CHECK(drawn_has("Withered Wasteland"), "panel shows the area");
+  CHECK(drawn_has("yellow tall grass") && drawn_has("elevated flower bed"), "panel shows the habitat names");
+  CHECK(block_calls > 0 && last_block.buttons != 0, "panel blocks game input while open");
+  tap_pad(MT_PAD_B);                        /* close */
+  CHECK(ndrawn == 0, "closed panel draws nothing");
+  CHECK(block_calls > 0 && last_block.buttons == 0, "closing the panel lets go of input");
+  CHECK(writes == 0, "still never writes game memory");
+
+  /* ---- 14. Panel navigation: down selects the next row, X clears only that row ---- */
+  tap_key("F6");
+  snprintf(want, sizeof want, "Habitat Alerts  -  %d waiting to be befriended", nseen);
+  CHECK(drawn_exact(want), "header counts every waiting Pokemon");
+  tap_pad(MT_PAD_DOWN);                     /* selection starts on row 0 -> row 1 */
+  tap_pad(MT_PAD_X);                        /* clear row 1 */
+  snprintf(want, sizeof want, "Habitat Alerts  -  %d waiting to be befriended", nseen - 1);
+  CHECK(drawn_exact(want), "X clears exactly the selected row");
+  tap_pad(MT_PAD_Y);                        /* clear all */
+  CHECK(drawn_has("No unfriended Pokemon are waiting."), "Y clears every row");
+  tap_pad(MT_PAD_B);
+
+  /* ---- 15. A row clears itself when its Pokemon is befriended ---- */
+  reset_world();
+  enter_area(3);
+  tick();                                   /* list is empty from 14 */
+  hab()[169 * 12] = 2;                      /* Paras, Parasect */
+  tick();
+  CHECK(notify_count == 1, "two-Pokemon habitat alerts");
+  tap_key("F6");
+  CHECK(drawn_has("Paras") && drawn_has("Parasect"), "both rows are listed");
+  befriended(31);                           /* Paras befriended */
+  tick();
+  CHECK(drawn_exact("Habitat Alerts  -  1 waiting to be befriended"), "befriending one Pokemon removes just its row");
+  CHECK(drawn_has("Parasect"), "the unfriended one stays");
+  befriended(32);                           /* Parasect too */
+  tick();
+  CHECK(drawn_has("No unfriended Pokemon are waiting."), "befriending the last one empties the list");
+  tap_pad(MT_PAD_B);
+
+  /* ---- 16. Same habitat again does not duplicate rows; pointer click clears a row and outside closes ---- */
+  reset_world();
+  enter_area(3);
+  tick();
+  hab()[169 * 12] = 2;
+  tick();
+  hab()[169 * 12] = 0;
+  tick();
+  hab()[169 * 12] = 2;
+  tick();
+  CHECK(notify_count == 2, "a repeated habitat still alerts");
+  tap_key("F6");
+  CHECK(drawn_exact("Habitat Alerts  -  2 waiting to be befriended"), "no duplicate rows");
+  CHECK(emit_pointer(PANEL_X + PANEL_W - 60, ROW_TOP + 20, MT_POINTER_LEFT, 1) == MT_CANCEL, "panel takes the click");
+  tick();
+  CHECK(drawn_exact("Habitat Alerts  -  1 waiting to be befriended"), "[clear] click removes that row");
+  CHECK(emit_pointer(400, ROW_TOP + 20, MT_POINTER_LEFT, 1) == MT_CANCEL, "row click taken");
+  tick();
+  CHECK(drawn_exact("Habitat Alerts  -  1 waiting to be befriended"), "clicking a row body selects, does not clear");
+  CHECK(emit_pointer(20, 20, MT_POINTER_LEFT, 1) == MT_CANCEL, "outside click taken");
+  tick();
+  CHECK(ndrawn == 0, "clicking outside the panel closes it");
+
+  /* ---- 17. Custom key and controller L+R toggle ---- */
+  reset_world();
+  enter_area(3);
+  tick();
+  wipe_list("F6");                          /* drop the row left from 16 */
+  snprintf(cfg_key, sizeof cfg_key, "F9");
+  tap_key("F6");
+  CHECK(ndrawn == 0, "old key does not open once the setting is changed");
+  tap_key("F9");
+  CHECK(drawn_has("Habitat Alerts"), "the configured key opens the panel");
+  tap_pad(MT_PAD_L | MT_PAD_R);
+  CHECK(ndrawn == 0, "L+R closes the panel");
+  tap_pad(MT_PAD_L | MT_PAD_R);
+  CHECK(drawn_has("Habitat Alerts"), "L+R opens it too");
+  tap_pad(MT_PAD_L | MT_PAD_R);
+  snprintf(cfg_key, sizeof cfg_key, "F6");
+
+  /* ---- 18. The waiting list is saved in the mod's data folder and survives a restart ---- */
+  _mkdir("build/persist-test");
+  snprintf(data_dir_buf, sizeof data_dir_buf, "build/persist-test");
+  remove("build/persist-test/pending.txt");
+  reset_world();
+  enter_area(3);
+  tick();
+  hab()[169 * 12] = 2;                      /* Paras, Parasect */
+  tick();
+  FILE *f = fopen("build/persist-test/pending.txt", "r");
+  CHECK(f != NULL, "waiting list file written");
+  char buf[512];
+  size_t n = fread(buf, 1, sizeof buf - 1, f);
+  buf[n] = 0;
+  fclose(f);
+  CHECK(strstr(buf, "31 169 3") && strstr(buf, "32 169 3"), "file holds each Pokemon with habitat and area");
+
+  reinit();                                 /* simulated restart: list reloads from disk */
+  notify_count = 0;
+  enter_area(3);
+  tick();
+  CHECK(notify_count == 0, "restart with the saved list is silent");
+  tap_key("F6");
+  CHECK(drawn_exact("Habitat Alerts  -  2 waiting to be befriended"), "waiting list reloaded after restart");
+  CHECK(drawn_has("Paras") && drawn_has("Parasect"), "reloaded rows show names");
+  CHECK(drawn_has("Rocky Ridges") && drawn_has("elevated flower bed"), "reloaded rows keep area and habitat");
+  befriended(31);
+  tick();
+  CHECK(drawn_exact("Habitat Alerts  -  1 waiting to be befriended"), "befriending removes the reloaded row");
+  f = fopen("build/persist-test/pending.txt", "r");
+  CHECK(f != NULL, "file still written");
+  n = fread(buf, 1, sizeof buf - 1, f);
+  buf[n] = 0;
+  fclose(f);
+  CHECK(!strstr(buf, "31 169") && strstr(buf, "32 169"), "befriended Pokemon removed from the file");
+  tap_pad(MT_PAD_Y);
+  f = fopen("build/persist-test/pending.txt", "r");
+  CHECK(f != NULL, "empty list file written");
+  n = fread(buf, 1, sizeof buf - 1, f);
+  buf[n] = 0;
+  fclose(f);
+  CHECK(!strstr(buf, "169"), "clear all empties the file");
+  tap_pad(MT_PAD_B);
+  data_dir_buf[0] = 0;
+}
 
 static void run_all(void) {
   /* 1. Baseline: existing built habitats do not alert; then a built habitat does. */
@@ -223,14 +500,15 @@ static void run_all(void) {
         "show_habitat=false gives the short sentence");
   CHECK(last_seconds == 30, "seconds are clamped to 30");
 
-  /* 7. More than three candidates show three names and a count. */
+  /* 7. More than three candidates become a short count alert naming the panel key. */
   reset_world();
   enter_area(3);
   tick();
   hab()[1 * 12] = 2;                        /* 6 candidates */
   tick();
-  CHECK(notify_count == 1 && strstr(last_notify, " +3 more") && strstr(last_notify, "Bellsprout / Scyther / Pinsir"),
-        "long candidate lists are shortened");
+  CHECK(notify_count == 1 && strstr(last_notify, "6 Pokemon appeared in Rocky Ridges") &&
+        strstr(last_notify, "press F6") && strlen(last_notify) < 140,
+        "long candidate lists become a short count alert");
 
   /* 8. Name getter unavailable -> fallback English names still alert. */
   reset_world();
@@ -278,6 +556,8 @@ static void run_all(void) {
   enter_area(3);
   tick();
   CHECK(notify_count == 0, "null save pointer is harmless");
+
+  run_panel_tests();
 }
 
 int main(int argc, char **argv) {
@@ -288,10 +568,9 @@ int main(int argc, char **argv) {
   CHECK(dll != NULL, "DLL loads");
   const uint32_t *api = (const uint32_t *)(uintptr_t)GetProcAddress(dll, "modtopia_api_version");
   CHECK(api != NULL && *api == MT_API_VERSION, "DLL SDK version matches host");
-  MtModInitFn init = (MtModInitFn)(uintptr_t)GetProcAddress(dll, "mod_init");
-  CHECK(init != NULL, "DLL exports mod_init");
+  mod_init_fn = (MtModInitFn)(uintptr_t)GetProcAddress(dll, "mod_init");
+  CHECK(mod_init_fn != NULL, "DLL exports mod_init");
 
-  MtHost host;
   memset(&host, 0, sizeof host);
   host.size = sizeof host;
   host.api_version = MT_API_VERSION;
@@ -306,13 +585,20 @@ int main(int argc, char **argv) {
   host.subscribe = subscribe;
   host.config_bool = config_bool;
   host.config_number = config_number;
+  host.config_string = config_string;
   host.on_config_changed = on_config_changed;
   host.frame = frame;
   host.notify = notify;
+  host.data_dir = data_dir;
+  host.key_down = key_down;
+  host.pad_read = pad_read;
+  host.pad_block = pad_block;
+  host.draw_rect = draw_rect;
+  host.draw_text = draw_text;
 
   reset_world();
-  CHECK(init(&host, mod_handle) == MT_OK, "DLL initializes");
-  CHECK(nevents == 3, "FrameStart, AreaEntered and SaveLoaded subscribed");
+  CHECK(mod_init_fn(&host, mod_handle) == MT_OK, "DLL initializes");
+  CHECK(nevents == 4, "FrameStart, AreaEntered, SaveLoaded and PointerClick subscribed");
   run_all();
   printf("PASS: %u checks using the actual DLL\n", checks);
   FreeLibrary(dll);

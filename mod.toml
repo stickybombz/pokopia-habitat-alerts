@@ -1,9 +1,10 @@
-# Habitat Alerts: tells you when a habitat you built produces a Pokemon you have not befriended yet.
+# Habitat Alerts: tells you when a habitat you built produces a Pokemon you have not befriended yet,
+# and keeps a hotkey list of every one still waiting (with area and habitat) that clears as you befriend them.
 id = "habitat_alerts"
 name = "Habitat Alerts"
-version = "1.0.0"
+version = "1.1.0"
 authors = ["Sticky"]
-description = "When a habitat you built produces a Pokemon you have not befriended yet, shows an alert with the Pokemon and the area where it appeared. Reads the save in memory only; never changes the game."
+description = "When a habitat you built produces a Pokemon you have not befriended yet, shows an alert with the Pokemon and the area where it appeared, and keeps a panel (hotkey, default F6) listing every waiting Pokemon with its area and habitat. Rows clear themselves once you befriend the Pokemon, or you can clear them by hand. Reads the save in memory only; never changes the game."
 license = "MIT"
 loader = ">=0.10.0 <1.0.0"
 game = ["3.0.0"]
@@ -33,6 +34,12 @@ default = true
 label = "Include the habitat name in the alert (e.g. tall grass)"
 
 [[settings]]
+key = "key"
+type = "key"
+default = "F6"
+label = "Key: open the list of Pokemon waiting to be befriended"
+
+[[settings]]
 key = "test"
 type = "action"
-label = "Show a test alert"
+label = "Show a test alert (and add Bulbasaur to the list)"

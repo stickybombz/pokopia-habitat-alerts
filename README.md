@@ -4,15 +4,40 @@ A mod for **Pokémon Pokopia 3.0.0** on **Recompia** (Modtopia). When a habitat 
 
 > **Parasect appeared in Rocky Ridges (elevated flower bed)! Not befriended yet.**
 
+Each one also goes on a waiting list that a hotkey opens as a panel (default **F6**, changeable in the mod's settings in game): every waiting Pokémon with the **area** and **habitat** it appeared in. A row removes itself as soon as you befriend that Pokémon, or you can clear rows by hand.
+
 It only reads the save the game keeps in memory. It never changes the game or the save, does not use the internet, and has no hook points, so installing it does not rebuild the game.
 
 ## What counts as "appeared"
 
 - The mod watches the Habitat Dex records and Pokédex bytes in the save.
 - A habitat's **built** bit turns on when its new-habitat scene has played and the Pokémon has appeared there. That moment (or the first moment the mod sees it) raises the alert.
-- It lists the Pokémon that can come to that habitat and whose Pokédex slot is **not** registered yet (befriended = both registered bits set, the same rule the game uses). If more than one is still unfriended (which one shows up depends on weather, time of day and the biome), all of them are named, up to three, with a count of the rest. If a Pokédex slot changed in the same check, that one is shown alone because it is the one that just appeared.
+- It lists the Pokémon that can come to that habitat and whose Pokédex slot is **not** registered yet (befriended = both registered bits set, the same rule the game uses). If a Pokédex slot changed in the same check, that one is shown alone because it is the one that just appeared; otherwise all still-unfriended ones are listed. Up to three from one habitat, the alert names them (`Paras / Parasect appeared in Rocky Ridges (elevated flower bed)! Not befriended yet.`); more than that, or several habitats at once (for example when a new area loads and a batch of habitats appears), the alert becomes one short line:
+
+> 12 Pokemon appeared in Withered Wasteland! Not befriended yet - press F6 (or L+R) to see the list.
+
+- Every Pokémon that appeared is added to the **waiting list** (see below), so nothing is lost when the alert is shortened.
 - The area is the area you are in when the habitat's built bit turns on.
-- Already-built habitats when you load the game are taken as a baseline silently, so there is no flood of old alerts. Building a habitat while the mod is switched off, or reloading the save, is also silent.
+- Already-built habitats when you load the game are taken as a baseline silently, so there is no flood of old alerts. Building a habitat while the mod is switched off, or reloading the save, is also silent. The waiting list is kept across restarts.
+
+## The waiting list panel
+
+Press the panel key (default **F6**, changeable in the mod's settings in game or the launcher) or hold **L+R** on a controller to open it. The game pauses nothing; the panel is drawn over the picture and holds the game's input while it is open.
+
+The panel lists every Pokémon a built habitat brought that you have not befriended yet, one row each:
+
+```
+Pokemon        Area                 Habitat                  [clear]
+Paras          Withered Wasteland   elevated flower bed      [clear]
+Spinarak       Withered Wasteland   yellow tall grass        [clear]
+```
+
+- **A row clears itself** the moment you befriend that Pokémon (both Pokédex bits set); it is dropped on the next save check.
+- **Clear one row:** **X** (controller) or Delete/Backspace (keyboard), or click its **[clear]** button. Clicking a row's name selects it.
+- **Clear every row:** **Y**.
+- **Move:** d-pad / left stick up and down (or keyboard arrows).
+- **Close:** **B**, +, -, Esc, the panel key again, L+R, or click outside the panel.
+- The list holds up to 96 rows (oldest dropped first), removes duplicates, and is saved to `pending.txt` in the mod's data folder so it survives a restart.
 
 ## Settings
 
@@ -21,7 +46,8 @@ It only reads the save the game keeps in memory. It never changes the game or th
 | Alert when a built habitat produces an unfriended Pokémon | On | Master switch. Off also forgets the baseline, so turning it back on does not alert for things built while off. |
 | How many seconds the alert stays on screen | 8 | 2 to 30. |
 | Include the habitat name in the alert | On | Adds e.g. `(elevated flower bed)`. |
-| Show a test alert | button | Shows a sample alert with the area you are in, to check that notifications work. |
+| Key: open the list of Pokemon waiting to be befriended | F6 | The hotkey for the waiting list panel (also named in the short count alert). Change it in game under Settings > Mods or in the launcher. |
+| Show a test alert (and add Bulbasaur to the list) | button | Shows a sample alert with the area you are in and adds Bulbasaur (tall grass) there to the waiting list, to check both the alert and the panel. |
 
 Settings are in Recompia's launcher **Mods** page and in the game's **Settings > Mods**.
 
@@ -48,7 +74,7 @@ python build.py --install   # also install into Recompia
 python build.py --no-test   # skip the ABI tests
 ```
 
-`tests/test_host.c` loads the real built `mod.dll` into a fake Modtopia host (fake save memory, fake name getter) and checks every behaviour above: baseline silence, discovered-only silence, built alert, single unfriended, all befriended, Pokédex-change pick, area names, habitat-name setting, seconds clamp, list shortening, fallback names, off switch, test button, save reload and null save. The CMake presets and `.github/workflows/build.yml` build Windows, Linux, macOS and Android packages for a release (the same template Modtopia's own mods use).
+`tests/test_host.c` loads the real built `mod.dll` into a fake Modtopia host (fake save memory, fake name getter, fake drawing and input) and checks every behaviour above: baseline silence, discovered-only silence, built alert, single unfriended, all befriended, Pokédex-change pick, area names, habitat-name setting, seconds clamp, count alert for long lists and area-load floods, fallback names, off switch, test button, save reload and null save; then the panel: opening on the hotkey and on a changed key, L+R toggle, rows showing name/area/habitat, input blocking and release, selection and X clearing one row, Y clearing all, pointer [clear] and outside click, auto-clear when a Pokémon is befriended, duplicate suppression, and the waiting list reloading from disk after a simulated restart. The CMake presets and `.github/workflows/build.yml` build Windows, Linux, macOS and Android packages for a release (the same template Modtopia's own mods use).
 
 `tools/gen_tables.py` turns the files in `data/` into `src/tables.h`:
 
@@ -64,7 +90,7 @@ python build.py --no-test   # skip the ABI tests
 | File | What it is |
 | --- | --- |
 | `mod.toml` | Modtopia manifest: id `habitat_alerts`, game 3.0.0, settings |
-| `src/mod.c` | the mod: save reads, transition watch, alert text, events |
+| `src/mod.c` | the mod: save reads, transition watch, alert text, waiting list + persistence, the hotkey panel, events |
 | `src/tables.h` | generated tables (see above) |
 | `tests/test_host.c` | native ABI tests against the real DLL |
 | `build.py` | local Zig build, tests, packing and installing |
@@ -76,6 +102,7 @@ python build.py --no-test   # skip the ABI tests
 - Game **3.0.0** only (the save offsets are for 3.0.0). Tested with Recompia 0.28.10 and Modtopia 0.12.4.
 - When several Pokémon of a habitat are still unfriended, the alert names all of them rather than guessing; the game decides which one appears from weather, time of day and biome. The Pokédex-change preference narrows this to the one that actually just appeared when the game records it at the same time.
 - The game's own name getter is called for names, so they follow the game's language; the English table is only a fallback.
+- The panel is drawn through Modtopia's mod drawing calls (API 0.10+); on a host that cannot draw for mods the panel stays closed and alerts still work.
 - Table facts (habitat ↔ Pokémon, area/habitat names) come from the game's own data files; the extraction approach follows the community **Pokopia-Editor** (cycalo) and **PokoHex** (berichan) projects. The save record layout for 3.0.0 matches the community mappings in **Modtopia** (Dittobyte).
 - Built with Superbot (see [Built with Superbot](#built-with-superbot) above); tested in the game on Recompia.
 
