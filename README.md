@@ -77,6 +77,10 @@ python build.py --no-test   # skip the ABI tests
 - When several Pokémon of a habitat are still unfriended, the alert names all of them rather than guessing; the game decides which one appears from weather, time of day and biome. The Pokédex-change preference narrows this to the one that actually just appeared when the game records it at the same time.
 - The game's own name getter is called for names, so they follow the game's language; the English table is only a fallback.
 - Table facts (habitat ↔ Pokémon, area/habitat names) come from the game's own data files; the extraction approach follows the community **Pokopia-Editor** (cycalo) and **PokoHex** (berichan) projects. The save record layout for 3.0.0 matches the community mappings in **Modtopia** (Dittobyte).
-- AI-assisted: reverse engineering notes, the mod code and tests were written with an AI assistant; tested in the game on Recompia.
+- Built with Superbot (see [Built with Superbot](#built-with-superbot) above); tested in the game on Recompia.
+
+## Built with Superbot
+
+The idea, the in-game testing and the decisions are the author's. The reverse engineering of the 3.0.0 save layout, the mod code (`src/mod.c`), the native test host (`tests/test_host.c`), the data extraction tools and the build/packaging scripts were written in a pair-programming session with **Superbot**, an AI assistant, working from the author's direction and test results.
 
 MIT. Unofficial fan mod; no game files are included.
