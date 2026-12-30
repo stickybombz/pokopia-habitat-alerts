@@ -700,15 +700,24 @@ static int on_save_loaded(MtMod *mod, const MtEvent *ev, void *user) {
 }
 
 static void on_config(MtMod *mod, const char *key, void *user) {
-  (void)mod;
   (void)user;
-  if (key && strcmp(key, "test") == 0) atomic_store(&test_flag, 1);
+  /* "test" is a switch that turns itself back off: the game's Settings > Mods tab has no
+   * action buttons (Recompia draws an action setting as an unusable slider), so turning
+   * this one On fires the test alert and the mod flips it Off again. */
+  if (key && strcmp(key, "test") == 0 && H->config_bool(mod, "test")) atomic_store(&test_flag, 1);
 }
 
 static int on_frame(MtMod *mod, const MtEvent *ev, void *user) {
   (void)ev;
   (void)user;
   if (!pending_loaded) pending_load(mod);
+  if (H->config_bool(mod, "test")) {
+    /* the test switch is On: fire once and turn it Off again where the host can save a setting */
+    if (MT_HOST_HAS(H, config_set) && H->config_set) {
+      H->config_set(mod, "test", "false");
+      atomic_store(&test_flag, 1);
+    }
+  }
   uint64_t f = H->frame();
   handle_frame_input(mod, f);
   int due = (last_poll == 0 || f < last_poll || f - last_poll >= POLL_FRAMES);

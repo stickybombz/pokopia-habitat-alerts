@@ -25,7 +25,7 @@ static const uint64_t strings_base = memory_base + UINT64_C(0x7f0000);
 static unsigned char *mem;
 static size_t mem_size = 0x800000;
 static uint64_t frame_now;
-static int cfg_enabled = 1, cfg_show_habitat = 1;
+static int cfg_enabled = 1, cfg_show_habitat = 1, cfg_test;
 static double cfg_seconds = 8;
 static char cfg_key[32] = "F6";
 static int fail_names;
@@ -108,6 +108,7 @@ static int config_bool(MtMod *mod, const char *key) {
   CHECK(mod == mod_handle, "config mod identity");
   if (!strcmp(key, "enabled")) return cfg_enabled;
   if (!strcmp(key, "show_habitat")) return cfg_show_habitat;
+  if (!strcmp(key, "test")) return cfg_test;
   fprintf(stderr, "unexpected bool setting %s\n", key);
   exit(1);
 }
@@ -127,6 +128,15 @@ static int on_config_changed(MtMod *mod, MtConfigFn fn, void *user) {
   config_cb = fn;
   config_user = user;
   return MT_OK;
+}
+/* The mod writes its own settings (API 0.10): only the test switch does it, turning itself off. */
+static int config_set(MtMod *mod, const char *key, const char *value) {
+  CHECK(mod == mod_handle, "config_set mod identity");
+  if (!strcmp(key, "test")) {
+    cfg_test = !strcmp(value, "true");
+    return MT_OK;
+  }
+  return MT_ERR_UNKNOWN;
 }
 static int notify(MtMod *mod, const char *text, double seconds) {
   CHECK(mod == mod_handle, "notify mod identity");
@@ -215,7 +225,7 @@ static void reset_world(void) {
   frame_now = 0;
   notify_count = 0;
   last_notify[0] = 0;
-  cfg_enabled = 1; cfg_show_habitat = 1; cfg_seconds = 8; fail_names = 0;
+  cfg_enabled = 1; cfg_show_habitat = 1; cfg_test = 0; cfg_seconds = 8; fail_names = 0;
   snprintf(cfg_key, sizeof cfg_key, "F6");
   sim_key_down = 0;
   sim_key[0] = 0;
@@ -533,15 +543,32 @@ static void run_all(void) {
   tick();
   CHECK(notify_count == 0, "builds made while switched off are not alerted when turned on");
 
-  /* 10. Test button via config callback on the menu thread. */
+  /* 10. Test switch (the game's Settings > Mods tab has no action buttons): turning it On
+   * fires the test alert once and the mod turns the switch back Off by itself. */
   reset_world();
   enter_area(3);
   tick();
   CHECK(config_cb != NULL, "config callback registered");
+  cfg_test = 0;
+  config_cb(mod_handle, "test", config_user);
+  tick();
+  CHECK(notify_count == 0, "the test switch Off does nothing");
+  cfg_test = 1; /* the player picks On in Settings > Mods */
   config_cb(mod_handle, "test", config_user);
   tick();
   CHECK(notify_count == 1 && !strncmp(last_notify, "Test alert: Bulbasaur appeared in Rocky Ridges", 46),
-        "test action shows a sample alert");
+        "turning the test switch On shows a sample alert");
+  CHECK(cfg_test == 0, "the test switch turns itself back Off");
+  tick();
+  tick();
+  CHECK(notify_count == 1, "the test switch does not fire again by itself");
+  cfg_test = 1; /* On again without the callback: the frame check still sees it */
+  tick();
+  tick();
+  CHECK(notify_count == 2 && cfg_test == 0, "a test switch left On is picked up and turned back Off");
+  tap_key("F6");
+  CHECK(drawn_has("Bulbasaur"), "the test switch adds Bulbasaur to the list");
+  tap_pad(MT_PAD_B);
 
   /* 11. Save reload resets the baseline silently. */
   reset_world();
@@ -674,6 +701,7 @@ int main(int argc, char **argv) {
   host.config_number = config_number;
   host.config_string = config_string;
   host.on_config_changed = on_config_changed;
+  host.config_set = config_set;
   host.frame = frame;
   host.notify = notify;
   host.data_dir = data_dir;

@@ -48,13 +48,13 @@ Spinarak       Withered Wasteland   yellow tall grass        [clear]
 | How many seconds the alert stays on screen | 8 | 2 to 30. |
 | Include the habitat name in the alert | On | Adds e.g. `(elevated flower bed)`. |
 | Key: open the list of Pokemon waiting to be befriended | F6 | The hotkey for the waiting list panel (also named in the short count alert). Change it in game under Settings > Mods or in the launcher. |
-| Show a test alert (and add Bulbasaur to the list) | button | Shows a sample alert with the area you are in and adds Bulbasaur (tall grass) there to the waiting list, to check both the alert and the panel. |
+| Show a test alert now (switches itself back off) and add Bulbasaur to the list | Off | Turn it On in the game's Settings > Mods (or the launcher) to show a sample alert with the area you are in and add Bulbasaur (tall grass) there to the waiting list, to check both the alert and the panel. It is a switch rather than a button because the game's Settings > Mods tab has no action buttons; the mod turns it back Off on its own, ready for the next test. |
 
 Settings are in Recompia's launcher **Mods** page and in the game's **Settings > Mods**.
 
 ## Install
 
-- **Launcher (recommended):** download `habitat_alerts-1.1.1.pkmod` from the release and put it in Recompia's `mods` folder, or install it from the launcher's Mods page. Allow its code when the launcher asks, make sure it is switched on in the Mods page, then start the game or load your save.
+- **Launcher (recommended):** download `habitat_alerts-1.1.2.pkmod` from the release and put it in Recompia's `mods` folder, or install it from the launcher's Mods page. Allow its code when the launcher asks, make sure it is switched on in the Mods page, then start the game or load your save.
 - **From source (this machine):** `python build.py --install` builds, runs the tests, packs the `.pkmod`, copies it into Recompia's `mods` folder, records its checksum in `mods/.modtopia/known-code.toml` and adds it to `mods/modtopia.toml`.
 
 The game log (`pkp.log` or the console window) shows:
@@ -70,12 +70,12 @@ The game log (`pkp.log` or the console window) shows:
 Python 3.11+ and Zig 0.13+ (0.17 tested); on Recompia the compiler is bundled at `tools/build/zig/zig.exe`.
 
 ```
-python build.py             # build/mod.dll, native ABI tests (tests/test_host.exe), build/habitat_alerts-1.1.1.pkmod
+python build.py             # build/mod.dll, native ABI tests (tests/test_host.exe), build/habitat_alerts-1.1.2.pkmod
 python build.py --install   # also install into Recompia
 python build.py --no-test   # skip the ABI tests
 ```
 
-`tests/test_host.c` loads the real built `mod.dll` into a fake Modtopia host (fake save memory, fake name getter, fake drawing and input) and checks every behaviour above: baseline silence, discovered-only silence, built alert, single unfriended, all befriended, Pokédex-change pick, area names, habitat-name setting, seconds clamp, count alert for long lists and area-load floods, fallback names, off switch, test button, save reload and null save; then the panel: opening on the hotkey and on a changed key, L+R toggle, rows showing name/area/habitat, input blocking and release, selection and X clearing one row, Y clearing all, pointer [clear] and outside click, auto-clear when a Pokémon is befriended, duplicate suppression, and the waiting list reloading from disk after a simulated restart. The tests also cover area and save loads that clear the save in memory and fill it again (old habitats stay quiet, rows are kept, a real build after the load still alerts), repeated loads, and a habitat built while the save settles. The CMake presets and `.github/workflows/build.yml` build Windows, Linux, macOS and Android packages for a release (the same template Modtopia's own mods use).
+`tests/test_host.c` loads the real built `mod.dll` into a fake Modtopia host (fake save memory, fake name getter, fake drawing and input) and checks every behaviour above: baseline silence, discovered-only silence, built alert, single unfriended, all befriended, Pokédex-change pick, area names, habitat-name setting, seconds clamp, count alert for long lists and area-load floods, fallback names, off switch, test switch (fires once and turns itself off), save reload and null save; then the panel: opening on the hotkey and on a changed key, L+R toggle, rows showing name/area/habitat, input blocking and release, selection and X clearing one row, Y clearing all, pointer [clear] and outside click, auto-clear when a Pokémon is befriended, duplicate suppression, and the waiting list reloading from disk after a simulated restart. The tests also cover area and save loads that clear the save in memory and fill it again (old habitats stay quiet, rows are kept, a real build after the load still alerts), repeated loads, and a habitat built while the save settles. The CMake presets and `.github/workflows/build.yml` build Windows, Linux, macOS and Android packages for a release (the same template Modtopia's own mods use).
 
 `tools/gen_tables.py` turns the files in `data/` into `src/tables.h`:
 
