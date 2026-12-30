@@ -52,9 +52,19 @@ Spinarak       Withered Wasteland   yellow tall grass        [clear]
 
 Settings are in Recompia's launcher **Mods** page and in the game's **Settings > Mods**.
 
+## What's new
+
+**1.1.2** — the test alert works in the game's own **Settings > Mods** tab. That tab has no action buttons, so the old "Show a test alert" action rendered as a slider that did nothing; it is now a normal On/Off switch: turn **On**, the sample alert shows and Bulbasaur is added to the waiting list, and the switch turns itself back **Off** so it is ready for the next test (also works from the launcher's Mods page and without a restart).
+
+**1.1.1** — moving to a new area no longer floods the list. When you travel (or go back to the title and load again) the game clears the save data in memory and refills it a few seconds later. The mod now holds the snapshot from before the load and stays quiet until the save is back and settled, then compares again, so already-built habitats are not re-alerted on arrival. A habitat you actually build after arriving still alerts, and a build during the settle window is caught too.
+
+**1.1.0** — the waiting-list panel. Press **F6** (changeable, or hold **L+R** on a controller) to open a panel listing every unfriended Pokemon a built habitat brought, with its **area** and **habitat**; clear a row with **X** / Delete / Backspace or by clicking its `[clear]` button, clear all with **Y**, and rows disappear by themselves once that Pokemon is befriended. When many habitats fire at once the toast becomes one short count line pointing at the panel instead of a wall of text. The list is deduplicated, capped at 96 rows and saved to `pending.txt` in the mod's data folder so it survives a restart. "Show a test alert" also drops Bulbasaur into the list.
+
+**1.0.0** — first release: alert when a habitat you built produces a Pokemon you have not befriended yet, naming the area and habitat.
+
 ## Install
 
-- **Launcher (recommended):** download `habitat_alerts-1.1.2.pkmod` from the release and put it in Recompia's `mods` folder, or install it from the launcher's Mods page. Allow its code when the launcher asks, make sure it is switched on in the Mods page, then start the game or load your save.
+- **Launcher (recommended):** download `habitat_alerts-1.1.2.pkmod` from the [latest release](https://github.com/stickybombz/pokopia-habitat-alerts/releases/latest) and put it in Recompia's `mods` folder, or install it from the launcher's Mods page. Allow its code when the launcher asks, make sure it is switched on in the Mods page, then start the game or load your save.
 - **From source (this machine):** `python build.py --install` builds, runs the tests, packs the `.pkmod`, copies it into Recompia's `mods` folder, records its checksum in `mods/.modtopia/known-code.toml` and adds it to `mods/modtopia.toml`.
 
 The game log (`pkp.log` or the console window) shows:
@@ -90,7 +100,7 @@ python build.py --no-test   # skip the ABI tests
 
 | File | What it is |
 | --- | --- |
-| `mod.toml` | Modtopia manifest: id `habitat_alerts`, game 3.0.0, settings |
+| `mod.toml` | Modtopia manifest: id `habitat_alerts`, game 3.0.0, settings (the test alert is a bool switch, not an action) |
 | `src/mod.c` | the mod: save reads, transition watch, alert text, waiting list + persistence, the hotkey panel, events |
 | `src/tables.h` | generated tables (see above) |
 | `tests/test_host.c` | native ABI tests against the real DLL |
@@ -105,7 +115,7 @@ python build.py --no-test   # skip the ABI tests
 - The game's own name getter is called for names, so they follow the game's language; the English table is only a fallback.
 - The panel is drawn through Modtopia's mod drawing calls (API 0.10+); on a host that cannot draw for mods the panel stays closed and alerts still work.
 - Table facts (habitat ↔ Pokémon, area/habitat names) come from the game's own data files; the extraction approach follows the community **Pokopia-Editor** (cycalo) and **PokoHex** (berichan) projects. The save record layout for 3.0.0 matches the community mappings in **Modtopia** (Dittobyte).
-- Built with Superbot (see [Built with Superbot](#built-with-superbot) above); tested in the game on Recompia.
+- Built with Superbot (see [Built with Superbot](#built-with-superbot) below); tested in the game on Recompia.
 
 ## Built with Superbot
 
