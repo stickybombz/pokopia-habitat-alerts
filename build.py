@@ -93,6 +93,9 @@ def main():
         if not mods.is_dir():
             sys.exit(f"{mods} not found: pass --game with the Recompia folder")
         dest = mods / package.name
+        for old in mods.glob(f"{meta['id']}-*.pkmod"):  # one package per mod id
+            if old.name != package.name:
+                old.unlink()
         shutil.copy2(package, dest)
         # allow this exact package (Modtopia stores the package checksum in known-code.toml)
         kc = mods / ".modtopia" / "known-code.toml"

@@ -223,6 +223,7 @@ static void reset_world(void) {
   memset(&last_block, 0, sizeof last_block);
   block_calls = 0;
   writes = 0;
+  if (nevents > 0) save_loaded(); /* a fresh world starts as if a save had just loaded */
 }
 static void befriended(int slot) { dex()[slot] = 3; }
 
@@ -343,7 +344,8 @@ static void run_panel_tests(void) {
   tick();
   hab()[169 * 12] = 2;
   tick();
-  CHECK(notify_count == 2, "a repeated habitat still alerts");
+  tick();                                   /* settled back to the snapshot: no second alert */
+  CHECK(notify_count == 1, "the same habitat back after a drop is not alerted twice");
   tap_key("F6");
   CHECK(drawn_exact("Habitat Alerts  -  2 waiting to be befriended"), "no duplicate rows");
   CHECK(emit_pointer(PANEL_X + PANEL_W - 60, ROW_TOP + 20, MT_POINTER_LEFT, 1) == MT_CANCEL, "panel takes the click");
@@ -556,6 +558,91 @@ static void run_all(void) {
   enter_area(3);
   tick();
   CHECK(notify_count == 0, "null save pointer is harmless");
+
+  /* 12a. Area load: the game clears the save in memory and fills it again a few seconds later.
+   * Old built habitats must not be re-alerted and the rows from before stay as they are. */
+  reset_world();
+  enter_area(1);
+  tick();
+  wipe_list("F6");
+  hab()[169 * 12] = 2;                      /* Paras / Parasect built in Withered Wasteland */
+  tick();
+  CHECK(notify_count == 1, "the build before the trip alerts once");
+  uint8_t hab_bak[512 * 12], dex_bak[1024];
+  memcpy(hab_bak, hab(), sizeof hab_bak);
+  memcpy(dex_bak, dex(), sizeof dex_bak);
+  enter_area(3);                            /* trip to Rocky Ridges: save cleared, then filled */
+  memset(hab(), 0, sizeof hab_bak);
+  memset(dex(), 0, sizeof dex_bak);
+  tick();
+  tick();
+  CHECK(notify_count == 1, "the cleared save while moving areas does not alert");
+  tap_key("F6");
+  CHECK(drawn_exact("Habitat Alerts  -  2 waiting to be befriended"), "waiting rows are kept while the save is cleared");
+  tap_pad(MT_PAD_B);
+  memcpy(hab(), hab_bak, sizeof hab_bak);
+  memcpy(dex(), dex_bak, sizeof dex_bak);
+  tick();                                   /* save is back: held, first look */
+  tick();                                   /* settled: compared with the snapshot from before the trip */
+  CHECK(notify_count == 1, "old built habitats are not re-alerted after the load");
+  tap_key("F6");
+  CHECK(drawn_exact("Habitat Alerts  -  2 waiting to be befriended"), "no rows are added by the load");
+  tap_pad(MT_PAD_B);
+  hab()[3 * 12] = 2;                        /* a real new build now */
+  tick();
+  CHECK(notify_count == 2, "a real build after the area load still alerts");
+  CHECK(strstr(last_notify, "Rocky Ridges") != NULL, "the alert names the area after the load");
+
+  /* 12b. A habitat built while the save is being filled again is compared with the pre-load snapshot. */
+  reset_world();
+  enter_area(1);
+  tick();
+  wipe_list("F6");
+  hab()[169 * 12] = 2;
+  tick();
+  CHECK(notify_count == 1, "pre-load build alerts");
+  memcpy(hab_bak, hab(), sizeof hab_bak);
+  memcpy(dex_bak, dex(), sizeof dex_bak);
+  enter_area(3);
+  memset(hab(), 0, sizeof hab_bak);
+  memset(dex(), 0, sizeof dex_bak);
+  tick();                                   /* cleared */
+  CHECK(notify_count == 1, "cleared save is held");
+  memcpy(hab(), hab_bak, sizeof hab_bak);
+  memcpy(dex(), dex_bak, sizeof dex_bak);
+  hab()[33 * 12] = 2;                       /* newly built while the save settles */
+  tick();
+  tick();
+  CHECK(notify_count == 2, "a habitat built while the load settles is still reported once");
+  CHECK(strstr(last_notify, "yellow tall grass") != NULL, "the settled alert names the newly built habitat");
+  CHECK(strstr(last_notify, "Rocky Ridges") != NULL, "the settled alert names the area");
+
+  /* 12c. Repeated area loads neither duplicate rows nor lose a befriended prune. */
+  reset_world();
+  enter_area(1);
+  tick();
+  wipe_list("F6");
+  befriended(31);                           /* Paras befriended, Parasect not */
+  hab()[169 * 12] = 2;
+  tick();
+  CHECK(notify_count == 1, "one row before the trips");
+  CHECK(notify_count == 1 && strstr(last_notify, "Parasect") != NULL && !strstr(last_notify, "Paras /"),
+        "only the unfriended one was listed");
+  memcpy(hab_bak, hab(), sizeof hab_bak);
+  memcpy(dex_bak, dex(), sizeof dex_bak);
+  for (int k = 0; k < 3; k++) {
+    memset(hab(), 0, sizeof hab_bak);
+    memset(dex(), 0, sizeof dex_bak);
+    tick();
+    memcpy(hab(), hab_bak, sizeof hab_bak);
+    memcpy(dex(), dex_bak, sizeof dex_bak);
+    tick();
+    tick();
+  }
+  CHECK(notify_count == 1, "repeated area loads are silent");
+  tap_key("F6");
+  CHECK(drawn_exact("Habitat Alerts  -  1 waiting to be befriended"), "repeated area loads do not duplicate rows");
+  tap_pad(MT_PAD_B);
 
   run_panel_tests();
 }

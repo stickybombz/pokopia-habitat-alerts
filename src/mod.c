@@ -59,6 +59,16 @@ static int have_baseline;
 static uint64_t last_poll;
 static int cur_area;
 
+/* Area/save loads clear the save data in memory and then fill it again a few seconds later.
+ * While that happens every already-built habitat looks newly built, so after the built count
+ * drops (a clear) the mod holds its pre-load snapshot until the save is back and stable, and
+ * only then compares against it. */
+static int reload_guard;
+static int guard_hash_valid;
+static uint64_t guard_hash;
+static int guard_floor;
+static uint64_t guard_since;
+
 /* Waiting list: every Pokemon a built habitat brought that is not befriended yet. */
 static Pending pending[MAX_PENDING];
 static int npending;
@@ -73,6 +83,34 @@ static uint64_t nav_next;
 
 static int rd(uint64_t addr, void *out, size_t n) {
   return addr && H->mem_read(addr, out, n) == MT_OK;
+}
+
+/* ---------------------------------------------------------------- load guard */
+
+static int count_built(const uint8_t *recs, int stride) {
+  int n = 0;
+  for (int h = 0; h < HAB_COUNT; h++)
+    if (recs[h * stride] & 2) n++;
+  return n;
+}
+
+/* Fingerprint of the fields the mod acts on (habitat flags and Pokedex bytes). */
+static uint64_t save_state_hash(const uint8_t *dex) {
+  uint64_t h = UINT64_C(1469598103934665603);
+  for (int i = 0; i < HAB_COUNT; i++) {
+    h ^= hab_buf[i * HAB_SIZE];
+    h *= UINT64_C(1099511628211);
+  }
+  for (int i = 0; i < DEX_COUNT; i++) {
+    h ^= dex[i];
+    h *= UINT64_C(1099511628211);
+  }
+  return h;
+}
+
+static void end_guard(void) {
+  reload_guard = 0;
+  guard_hash_valid = 0;
 }
 
 /* ---------------------------------------------------------------- names */
@@ -292,6 +330,7 @@ static void show(MtMod *mod, const char *text) {
 static void poll(MtMod *mod) {
   if (!H->config_bool(mod, "enabled")) {
     have_baseline = 0; /* do not alert for changes made while switched off */
+    end_guard();
     return;
   }
   uint64_t addr = H->resolve(mod, "SaveRoot");
@@ -299,31 +338,73 @@ static void poll(MtMod *mod) {
   uint64_t base = 0;
   if (!rd(addr, &base, sizeof base) || !base) {
     have_baseline = 0;
+    end_guard();
     return;
   }
   if (base != save_base) {
     save_base = base;
     have_baseline = 0;
+    end_guard();
   }
   uint8_t dex[DEX_COUNT];
   if (!rd(save_base + OFF_HAB, hab_buf, sizeof hab_buf) ||
       !rd(save_base + OFF_DEX, dex, sizeof dex)) {
     have_baseline = 0;
+    end_guard();
     return;
   }
   if (cur_area <= 0) return; /* the world is not up yet */
 
   if (!have_baseline) {
+    end_guard();
     memcpy(prev_dex, dex, sizeof dex);
     for (int h = 0; h < HAB_COUNT; h++) prev_hab[h] = hab_buf[h * HAB_SIZE];
     have_baseline = 1;
-    int built = 0;
-    for (int h = 1; h < HAB_COUNT; h++)
-      if (hab_buf[h * HAB_SIZE] & 2) built++;
+    int built = count_built(hab_buf, HAB_SIZE);
     pending_prune(mod, dex);
     mt_logf(H, mod, MT_LOG_INFO, "watching the save: %d habitats built, in area %d, %d waiting",
             built, cur_area, npending);
     return;
+  }
+
+  /* A load (an area change, going back to the title, a save reload) clears the save data in
+   * memory and fills it again a few seconds later. While it is cleared, or while it is
+   * being filled, the snapshot is not compared: the pre-load snapshot is kept, and the
+   * comparison runs again once the save has settled, so old habitats are not re-alerted. */
+  int built_prev = count_built(prev_hab, 1);
+  int built_now = count_built(hab_buf, HAB_SIZE);
+  if (!reload_guard && built_now < built_prev) {
+    reload_guard = 1;
+    guard_hash_valid = 0;
+    guard_floor = built_prev;
+    guard_since = H->frame();
+    mt_logf(H, mod, MT_LOG_INFO,
+            "save was cleared while loading (%d habitats built, %d before): holding the list until it is back",
+            built_now, built_prev);
+  }
+  if (reload_guard) {
+    uint64_t st = save_state_hash(dex);
+    uint64_t waited = H->frame() >= guard_since ? H->frame() - guard_since : 0;
+    if (waited > 600 && !(guard_hash_valid && st == guard_hash)) {
+      /* Ten seconds and the save never came back as it was (a different save, say): take what
+       * is there now as the new baseline instead of staying quiet for good. */
+      end_guard();
+      memcpy(prev_dex, dex, sizeof dex);
+      for (int h = 0; h < HAB_COUNT; h++) prev_hab[h] = hab_buf[h * HAB_SIZE];
+      pending_prune(mod, dex);
+      mt_logf(H, mod, MT_LOG_INFO, "save changed while loading: new baseline, %d habitats built, %d waiting",
+              built_now, npending);
+      return;
+    }
+    if (guard_hash_valid && st == guard_hash && built_now >= guard_floor) {
+      end_guard();
+      mt_logf(H, mod, MT_LOG_INFO, "save is back: %d habitats built, %d waiting", built_now, npending);
+      /* fall through: compare the pre-load snapshot with the settled save */
+    } else {
+      guard_hash = st;
+      guard_hash_valid = 1;
+      return;
+    }
   }
 
   pending_prune(mod, dex);
@@ -614,6 +695,7 @@ static int on_save_loaded(MtMod *mod, const MtEvent *ev, void *user) {
   (void)ev;
   (void)user;
   have_baseline = 0; /* the save arrays are rebuilt silently */
+  end_guard();
   return MT_EVENT_CONTINUE;
 }
 
@@ -661,6 +743,11 @@ MT_EXPORT int mod_init(const MtHost *host, MtMod *mod) {
   key_prev = combo_prev = kclear_prev = kclose_prev = 0;
   pad_prev = 0;
   nav_dir = 0;
+  reload_guard = 0;
+  guard_hash_valid = 0;
+  guard_hash = 0;
+  guard_floor = 0;
+  guard_since = 0;
   if (!host->game_version || strcmp(host->game_version, "3.0.0") != 0) {
     mt_logf(host, mod, MT_LOG_WARN, "Habitat Alerts is made for game 3.0.0; this is %s, staying idle",
             host->game_version ? host->game_version : "?");
