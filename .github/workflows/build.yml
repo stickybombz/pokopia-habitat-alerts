@@ -37,4 +37,3 @@ jobs:
         with:
           name: package
           path: dist/*.pkmod
-[github: authenticated (your GitHub via the Helper) · ?/? left · resets ?]
