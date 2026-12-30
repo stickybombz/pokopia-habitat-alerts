@@ -27,7 +27,7 @@ Settings are in Recompia's launcher **Mods** page and in the game's **Settings >
 
 ## Install
 
-- **Launcher (recommended):** download `habitat_alerts-1.0.0.pkmod` from the release and put it in Recompia's `mods` folder, or install it from the launcher's Mods page. Allow its code when the launcher asks, then start the game. A small add-on can be switched on next to it in the launcher's Mods page if it is listed as not running.
+- **Launcher (recommended):** download `habitat_alerts-1.0.0.pkmod` from the release and put it in Recompia's `mods` folder, or install it from the launcher's Mods page. Allow its code when the launcher asks, make sure it is switched on in the Mods page, then start the game or load your save.
 - **From source (this machine):** `python build.py --install` builds, runs the tests, packs the `.pkmod`, copies it into Recompia's `mods` folder, records its checksum in `mods/.modtopia/known-code.toml` and adds it to `mods/modtopia.toml`.
 
 The game log (`pkp.log` or the console window) shows:
