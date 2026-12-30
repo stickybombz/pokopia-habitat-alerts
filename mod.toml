@@ -2,7 +2,7 @@
 # and keeps a hotkey list of every one still waiting (with area and habitat) that clears as you befriend them.
 id = "habitat_alerts"
 name = "Habitat Alerts"
-version = "1.1.2"
+version = "1.1.3"
 authors = ["Sticky"]
 description = "When a habitat you built produces a Pokemon you have not befriended yet, shows an alert with the Pokemon and the area where it appeared, and keeps a panel (hotkey, default F6) listing every waiting Pokemon with its area and habitat. Rows clear themselves once you befriend the Pokemon, or you can clear them by hand. Reads the save in memory only; never changes the game."
 license = "MIT"

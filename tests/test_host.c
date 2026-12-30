@@ -428,6 +428,34 @@ static void run_panel_tests(void) {
   fclose(f);
   CHECK(!strstr(buf, "169"), "clear all empties the file");
   tap_pad(MT_PAD_B);
+
+  /* 18b. A test row is saved with its keep flag and survives a restart even when its
+   * Pokemon is already befriended. */
+  _mkdir("build/persist-test");
+  remove("build/persist-test/pending.txt");
+  snprintf(data_dir_buf, sizeof data_dir_buf, "build/persist-test");
+  reset_world();
+  enter_area(3);
+  befriended(1);                            /* Bulbasaur already befriended */
+  tick();
+  cfg_test = 1;
+  config_cb(mod_handle, "test", config_user);
+  tick();
+  f = fopen("build/persist-test/pending.txt", "r");
+  CHECK(f != NULL, "test row written to the list file");
+  n = fread(buf, 1, sizeof buf - 1, f);
+  buf[n] = 0;
+  fclose(f);
+  CHECK(strstr(buf, "1 3 3 1"), "file marks the test row as kept");
+  reinit();
+  notify_count = 0;
+  enter_area(3);
+  tick();
+  tick();
+  tap_key("F6");
+  CHECK(drawn_exact("Habitat Alerts  -  1 waiting to be befriended"), "kept test row reloads after restart");
+  CHECK(drawn_has("Bulbasaur"), "reloaded kept row is still shown though befriended");
+  tap_pad(MT_PAD_B);
   data_dir_buf[0] = 0;
 }
 
@@ -568,6 +596,27 @@ static void run_all(void) {
   CHECK(notify_count == 2 && cfg_test == 0, "a test switch left On is picked up and turned back Off");
   tap_key("F6");
   CHECK(drawn_has("Bulbasaur"), "the test switch adds Bulbasaur to the list");
+  tap_pad(MT_PAD_B);
+
+  /* 10b. Test row stays when Bulbasaur is already befriended (the usual save): it must be
+   * visible on the panel so it can be shown/screenshotted, and only clear by hand. */
+  reset_world();
+  enter_area(3);
+  befriended(1);                            /* Bulbasaur already befriended in this save */
+  tick();
+  wipe_list("F6");                          /* start from an empty list */
+  cfg_test = 1;
+  config_cb(mod_handle, "test", config_user);
+  tick();
+  CHECK(notify_count == 1 && cfg_test == 0, "test switch fires and resets with Bulbasaur befriended");
+  tick();
+  tick();                                   /* more polls: the befriended prune must not drop the test row */
+  tap_key("F6");
+  CHECK(drawn_exact("Habitat Alerts  -  1 waiting to be befriended"), "the test row counts as waiting");
+  CHECK(drawn_has("Bulbasaur") && drawn_has("tall grass"), "the test row stays on the panel even if Bulbasaur is befriended");
+  CHECK(!drawn_has("No unfriended Pokemon are waiting."), "the panel is not empty after a test alert");
+  tap_pad(MT_PAD_X);
+  CHECK(drawn_has("No unfriended Pokemon are waiting."), "X clears the kept test row by hand");
   tap_pad(MT_PAD_B);
 
   /* 11. Save reload resets the baseline silently. */

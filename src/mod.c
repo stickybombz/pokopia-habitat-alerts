@@ -10,8 +10,9 @@
  * A hotkey (setting "key", default F6; or hold L+R on a controller) opens a panel that lists
  * every waiting Pokemon with the area and habitat it appeared in. A row clears itself as
  * soon as the Pokemon is befriended (both Pokedex bits set), or the player can clear one
- * row (X / click [clear]) or all rows (Y). The list is kept in the mod's data folder so it
- * survives a restart.
+ * row (X / click [clear]) or all rows (Y). The test alert adds a "keep" row (Bulbasaur) that
+ * stays even if Bulbasaur is already befriended, so it is always visible on the panel until
+ * cleared by hand. The list is kept in the mod's data folder so it survives a restart.
  *
  * It only reads memory (mem_read) and calls the game's own read-only name getter
  * (Creature::GetCreatureName) so names show in the game's language. It writes nothing to
@@ -45,6 +46,7 @@ typedef struct Pending {
   uint16_t slot; /* Pokedex slot */
   uint16_t hab;  /* habitat number */
   int16_t area;  /* area (stage) id where it appeared */
+  uint8_t keep;  /* 1 = stays until cleared by hand, even if that Pokemon is already befriended (test rows) */
   char name[48]; /* cached display name, filled on first draw */
 } Pending;
 
@@ -187,9 +189,10 @@ static void pending_save(MtMod *mod) {
   if (!pending_path(mod, path, sizeof path)) return;
   FILE *f = fopen(path, "w");
   if (!f) return;
-  fprintf(f, "# habitat_alerts waiting list v1: slot hab area\n");
+  fprintf(f, "# habitat_alerts waiting list v1: slot hab area keep\n");
   for (int i = 0; i < npending; i++)
-    fprintf(f, "%u %u %d\n", (unsigned)pending[i].slot, (unsigned)pending[i].hab, (int)pending[i].area);
+    fprintf(f, "%u %u %d %d\n", (unsigned)pending[i].slot, (unsigned)pending[i].hab, (int)pending[i].area,
+            (int)pending[i].keep);
   fclose(f);
 }
 
@@ -205,9 +208,10 @@ static void pending_load(MtMod *mod) {
   char line[160];
   while (fgets(line, sizeof line, f) && npending < MAX_PENDING) {
     if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
-    unsigned slot = 0, hab = 0;
+    unsigned slot = 0, hab = 0, keep = 0;
     int area = 0;
-    if (sscanf(line, "%u %u %d", &slot, &hab, &area) != 3) continue;
+    int nf = sscanf(line, "%u %u %d %u", &slot, &hab, &area, &keep);
+    if (nf != 3 && nf != 4) continue;
     if (slot == 0 || slot >= DEX_COUNT || hab >= HAB_COUNT || area < 0 || area > 1023) continue;
     if (pending_find((uint16_t)slot, (uint16_t)hab) >= 0) continue;
     Pending *e = &pending[npending++];
@@ -215,20 +219,29 @@ static void pending_load(MtMod *mod) {
     e->slot = (uint16_t)slot;
     e->hab = (uint16_t)hab;
     e->area = (int16_t)area;
+    e->keep = keep ? 1 : 0;
   }
   fclose(f);
   if (npending)
     mt_logf(H, mod, MT_LOG_INFO, "loaded %d Pokemon waiting to be befriended from the saved list", npending);
 }
 
-/* Returns 1 when the entry is new, 0 when the same Pokemon/habitat was already waiting. */
-static int pending_add(MtMod *mod, uint16_t slot, uint16_t hab, int area) {
+/* Returns 1 when the entry is new, 0 when the same Pokemon/habitat was already waiting.
+ * keep = 1 marks a test row: it is never auto-cleared when that Pokemon turns out to be
+ * befriended already, so the player can see it on the panel and clear it by hand. */
+static int pending_add(MtMod *mod, uint16_t slot, uint16_t hab, int area, int keep) {
   int at = pending_find(slot, hab);
   if (at >= 0) {
+    int changed = 0;
     if (pending[at].area != area) {
       pending[at].area = (int16_t)area;
-      pending_save(mod);
+      changed = 1;
     }
+    if (keep && !pending[at].keep) {
+      pending[at].keep = 1;
+      changed = 1;
+    }
+    if (changed) pending_save(mod);
     return 0;
   }
   if (npending >= MAX_PENDING) { /* drop the oldest to make room for the newest */
@@ -241,6 +254,7 @@ static int pending_add(MtMod *mod, uint16_t slot, uint16_t hab, int area) {
   e->slot = slot;
   e->hab = hab;
   e->area = (int16_t)area;
+  e->keep = keep ? 1 : 0;
   species_name(mod, slot, e->name, sizeof e->name);
   pending_save(mod);
   return 1;
@@ -262,11 +276,11 @@ static void pending_clear(MtMod *mod) {
   pending_save(mod);
 }
 
-/* Drop every entry whose Pokemon is befriended now (both Pokedex bits set). */
+/* Drop every entry whose Pokemon is befriended now (both Pokedex bits set), except test rows. */
 static int pending_prune(MtMod *mod, const uint8_t *dex) {
   int w = 0, removed = 0;
   for (int i = 0; i < npending; i++) {
-    if (is_befriended(dex[pending[i].slot])) {
+    if (!pending[i].keep && is_befriended(dex[pending[i].slot])) {
       removed++;
       continue;
     }
@@ -421,7 +435,7 @@ static void poll(MtMod *mod) {
       continue;
     }
     for (int i = 0; i < np; i++) {
-      if (pending_add(mod, picks[i], (uint16_t)h, cur_area)) added++;
+      if (pending_add(mod, picks[i], (uint16_t)h, cur_area, 0)) added++;
       npicked++;
       if (nfresh < MAX_FRESH) {
         fresh_slot[nfresh] = picks[i];
@@ -530,8 +544,8 @@ static void draw_panel(MtMod *mod) {
   snprintf(head, sizeof head, "Habitat Alerts  -  %d waiting to be befriended", npending);
   H->draw_text(mod, PANEL_X + 40, PANEL_Y + 24, 42, 0xFFFFFFFFu, head);
   snprintf(sub, sizeof sub,
-           "Each row is a Pokemon a built habitat brought, with where and which habitat it appeared in. "
-           "A row clears itself once you befriend that Pokemon.");
+           "Each row is a Pokemon a built habitat brought, with its area and habitat. "
+           "Rows clear themselves once befriended; test rows stay until cleared.");
   H->draw_text(mod, PANEL_X + 40, PANEL_Y + 78, 23, 0xBFD8FFD0u, sub);
 
   if (npending == 0) {
@@ -727,7 +741,7 @@ static int on_frame(MtMod *mod, const MtEvent *ev, void *user) {
       char area[64], t[200];
       int where = cur_area > 0 ? cur_area : 1;
       area_text(where, area, sizeof area);
-      pending_add(mod, 1, 3, where); /* Bulbasaur, tall grass: shows up in the list too */
+      pending_add(mod, 1, 3, where, 1); /* Bulbasaur, tall grass; kept until cleared by hand */
       snprintf(t, sizeof t, "Test alert: Bulbasaur appeared in %s! Not befriended yet.", area);
       show(mod, t);
     }
